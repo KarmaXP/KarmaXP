@@ -6,7 +6,7 @@ Backend Software Engineer based in Madrid, with a strong interest in Machine Lea
 
 ### 👨‍💻 About me
 
-- 💻 Backend Engineer at Fever, taking full end-to-end ownership of the development lifecycle.
+- 💻 Backend Software Engineer at Fever, taking full end-to-end ownership of the development lifecycle.
 - 🎓 MSc in Artificial Intelligence (**GPA 9.2/10**), specialized in Deep Learning, CV, NLP & Time Series.
 - 🎓 BSc in Software Engineering (**GPA 8.0/10**), ranked top 6% of the graduating class.
 
