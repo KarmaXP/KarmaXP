@@ -46,6 +46,8 @@ GLOW_TICKS = 12
 LIGHT_TICKS = 4
 WEEK_STEP_X = 12.9
 WEEK_STEP_Y = 3.75
+TALLEST_GROWTH = 60
+HEIGHT_EXPONENT = 0.4
 WEEKS_IN_A_CITY = 53
 LIGHT_OPACITY = 0.5
 HIGHLIGHT_COLOUR = "#ffb02e"
@@ -173,7 +175,7 @@ LAYOUTS = (
         degree_offset=228,
         degree_width=206,
         city_scale=0.565,
-        city_drop=62,
+        city_drop=66,
         bars_drop=34,
     ),
 )
@@ -202,10 +204,11 @@ class Building:
     week: int
     weekday: int
     count: int
+    busiest_count: int
 
     @property
     def height(self) -> float:
-        return 2 if self.count == 0 else 7 + 7.36 * math.sqrt(min(self.count, 50))
+        return 2 if self.count == 0 else 7 + TALLEST_GROWTH * (self.count / self.busiest_count) ** HEIGHT_EXPONENT
 
     @property
     def roof(self) -> Point:
@@ -363,7 +366,8 @@ class Activity:
 
     @property
     def buildings(self) -> list[Building]:
-        return [Building(*divmod(position, 7), count) for position, count in enumerate(self.contributions.values())]
+        counts: list[int] = list(self.contributions.values())
+        return [Building(*divmod(position, 7), count, max(counts)) for position, count in enumerate(counts)]
 
     @property
     def best_building(self) -> Building:
@@ -542,7 +546,7 @@ def draw_highlightable_building(building: Building, highlights: list[Highlight],
 
 
 def draw_arriving_building(building: Building, highlights: list[Highlight], theme: Theme) -> str:
-    empty_plot: str = draw_building(Building(building.week, building.weekday, 0), theme.levels[0])
+    empty_plot: str = draw_building(Building(building.week, building.weekday, 0, building.busiest_count), theme.levels[0])
     flash: str = f'<g class="flash">{draw_building(building, HIGHLIGHT_COLOUR)}</g>'
     return f'{empty_plot}<g class="arrival">{draw_highlightable_building(building, highlights, theme)}{flash}</g>'
 

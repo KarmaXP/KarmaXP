@@ -91,8 +91,8 @@ const glasses = (head) => {
   )
 }
 
-const openWing = (bodySide, raise) => {
-  const [x, y, z] = subtract(bodySide, SHOULDER)
+const openWing = (bodySide, raise, shoulder = SHOULDER) => {
+  const [x, y, z] = subtract(bodySide, shoulder)
   const along = x * cos(raise) + y * sin(raise)
   const across = y * cos(raise) - x * sin(raise)
   const leadingEdge = cone([along, across, z], [0, 0, 0], WING_TIP, 0.16, 0.12)
@@ -106,6 +106,12 @@ const openWing = (bodySide, raise) => {
 
 const foldedWing = (bodySide) => leaningEllipsoid(bodySide, [0.76, 0.98, -0.1], [0.17, 0.58, 0.46], 0.15)
 
+const wingOf = (body, bodySide, pose) => {
+  const isAdjustingGlasses = pose.adjust !== undefined && body[0] > 0
+  if (isAdjustingGlasses) return openWing(bodySide, pose.adjust.raise, [SHOULDER[0], SHOULDER[1], pose.adjust.depth])
+  return pose.wingRaise === undefined ? foldedWing(bodySide) : openWing(bodySide, pose.wingRaise)
+}
+
 const surfaces = (scene, pose) => {
   const body = land(scene, pose)
   const head = toHead(scene, pose)
@@ -117,7 +123,7 @@ const surfaces = (scene, pose) => {
   const torso = blend(ellipsoid(body, [0, 0.98, -0.02], [0.8, 0.82, 0.72]), ellipsoid(head, [0, 1.82, 0.02], [0.88, 0.7, 0.72]), 0.3)
   const visible = [
     ['feather', min(torso, cone(headSide, [0.55, 2.3, 0.05], [0.74, 2.62, 0.05], 0.17, 0.05))],
-    ['wing', pose.wingRaise === undefined ? foldedWing(bodySide) : openWing(bodySide, pose.wingRaise)],
+    ['wing', wingOf(body, bodySide, pose)],
     ['down', ellipsoid(headSide, [0.37, EYE_HEIGHT, 0.5], [0.38, 0.4, 0.27])],
     ['iris', ellipsoid(headSide, [0.39, EYE_HEIGHT, 0.7], irisRadii)],
     ['beak', cone(head, [0, 1.68, 0.76], [0, 1.52, 0.94], 0.1, 0.03)],
@@ -235,7 +241,12 @@ const startle = [
   { ticks: 1, pose: { ...SCARED, ...CROOKED, wingRaise: 0 } },
   { ticks: 1, pose: { ...SCARED, ...CROOKED, wingRaise: -0.5 } },
   { ticks: 1, pose: { ...SCARED, ...CROOKED, wingRaise: -0.95 } },
-  { ticks: 7, pose: { ...SCARED, ...CROOKED } },
+  { ticks: 3, pose: { ...SCARED, ...CROOKED } },
+  { ticks: 1, pose: { ...SCARED, ...CROOKED, adjust: { raise: 0.45, depth: 0.3 } } },
+  { ticks: 2, pose: { ...SCARED, ...CROOKED, adjust: { raise: 1.2, depth: 0.55 } } },
+  { ticks: 1, pose: { ...REST, headTurn: -0.1, glassesTilt: 0.08, adjust: { raise: 1.25, depth: 0.58 } } },
+  { ticks: 1, pose: { ...REST, headTurn: -0.1, adjust: { raise: 1.25, depth: 0.58 } } },
+  { ticks: 1, pose: { ...REST, headTurn: -0.1, adjust: { raise: 0.4, depth: 0.3 } } },
   { ticks: 3, pose: { ...REST, headTurn: -0.1 } },
 ]
 const bowPoses = BOW_STEPS.map((depth) => ({ ...REST, headNod: SCAN_NOD * depth }))
