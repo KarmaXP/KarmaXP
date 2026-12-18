@@ -2,7 +2,10 @@ name: card
 
 on:
   schedule:
-    - cron: "4 * * * *"
+    - cron: "4 0 * * *"
+  push:
+    branches: [main]
+    paths: ["card/**", ".github/workflows/card.yml"]
   workflow_dispatch:
 
 permissions:
