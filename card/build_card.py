@@ -1,9 +1,10 @@
+import calendar
 import json
 import math
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from html import escape
 from itertools import groupby, pairwise
 from pathlib import Path
@@ -16,7 +17,6 @@ OWL = json.loads((CARD_FOLDER / "owl.json").read_text())
 LOGOS: dict[str, str] = json.loads((CARD_FOLDER / "logos.json").read_text())
 
 NO_CONTRIBUTIONS = "No"
-DAYS_IN_A_YEAR = 365
 EMPTY_CELL = "."
 
 NAME = "Carlos Palomero"
@@ -48,7 +48,6 @@ WEEK_STEP_X = 12.9
 WEEK_STEP_Y = 3.75
 TALLEST_GROWTH = 60
 HEIGHT_EXPONENT = 0.4
-WEEKS_IN_A_CITY = 53
 LIGHT_OPACITY = 0.5
 HIGHLIGHT_COLOUR = "#ffb02e"
 DISTANCE_BETWEEN_HIGHLIGHTS = 170
@@ -250,6 +249,7 @@ def hold(drawings: Sequence[int], ticks: int) -> list[int]:
 @dataclass(frozen=True, slots=True)
 class Scan:
     best_week: int
+    weeks: int
 
     @property
     def start(self) -> int:
@@ -275,7 +275,7 @@ class Scan:
         aims: list[int] = OWL["aims"]
         last: int = len(aims) - 1
         centre: int = last // 2
-        best: int = self.best_week * len(aims) // WEEKS_IN_A_CITY
+        best: int = self.best_week * len(aims) // self.weeks
         look_around: list[int] = [
             *glide(centre, 0),
             *hold(range(len(aims)), TICKS_PER_AIM),
@@ -297,7 +297,7 @@ class Scan:
         return len(self.timeline) * TICK_SECONDS
 
     def ticks_to_reach(self, week: int) -> float:
-        return (self.end - self.start) * week / WEEKS_IN_A_CITY
+        return (self.end - self.start) * week / self.weeks
 
     def keyframes(self, name: str, style_by_tick: dict[float, str]) -> str:
         body: str = "".join(f"{100 * tick / len(self.timeline):.2f}%{{{style}}}" for tick, style in style_by_tick.items())
@@ -308,29 +308,75 @@ class UnreadableContributionsError(Exception):
     pass
 
 
-def download_contributions_page() -> str:
-    request: Request = Request(CONTRIBUTIONS_URL, headers={"User-Agent": "profile-card", "Accept-Language": "en"})
+@dataclass(frozen=True, slots=True)
+class LastYear:
+    first_day: date
+    last_day: date
+    total: int
+
+    def __post_init__(self) -> None:
+        if self.first_day.weekday() != calendar.SUNDAY:
+            raise UnreadableContributionsError(f"the last year starts on {self.first_day:%A} {self.first_day}, the city needs a Sunday")
+
+    @property
+    def years(self) -> range:
+        return range(self.first_day.year, self.last_day.year + 1)
+
+    def select(self, contributions: dict[date, int]) -> dict[date, int]:
+        selected: dict[date, int] = {day: count for day, count in sorted(contributions.items()) if self.first_day <= day <= self.last_day}
+        if sum(selected.values()) != self.total:
+            raise UnreadableContributionsError(
+                f"the days from {self.first_day} to {self.last_day} add up to {sum(selected.values())}, the page says {self.total}"
+            )
+        return selected
+
+
+def download_page(url: str) -> str:
+    request: Request = Request(url, headers={"User-Agent": "profile-card", "Accept-Language": "en"})
     with urlopen(request, timeout=30) as response:
         page: bytes = response.read()
     return page.decode()
 
 
-def parse_contributions(page: str) -> dict[date, int]:
+def read_total(page: str, period: str) -> int:
+    heading: re.Match[str] | None = re.search(rf"([\d,]+)\s+contributions?\s+in {period}", page)
+    if heading is None:
+        raise UnreadableContributionsError(f"the page has no total for {period}")
+    return int(heading[1].replace(",", ""))
+
+
+def read_days(page: str) -> dict[date, int]:
     day_by_cell: dict[str, date] = {cell: date.fromisoformat(day) for day, cell in re.findall(r'data-date="([\d-]+)" id="([^"]+)"', page)}
     tooltips: list[tuple[str, str]] = re.findall(r'<tool-tip[^>]*for="([^"]+)"[^>]*>(No|[\d,]+) contributions? on', page)
-    contributions: dict[date, int] = {
-        day_by_cell[cell]: 0 if count == NO_CONTRIBUTIONS else int(count.replace(",", "")) for cell, count in tooltips
-    }
-    heading: re.Match[str] | None = re.search(r"([\d,]+)\s+contributions?\s+in the last year", page)
-    is_incomplete: bool = len(contributions) < max(DAYS_IN_A_YEAR, len(day_by_cell))
-    if is_incomplete:
-        raise UnreadableContributionsError(f"{len(contributions)} of {len(day_by_cell)} days read")
-    if heading is None:
-        raise UnreadableContributionsError("the page has no yearly total")
-    total: int = int(heading[1].replace(",", ""))
+    return {day_by_cell[cell]: 0 if count == NO_CONTRIBUTIONS else int(count.replace(",", "")) for cell, count in tooltips}
+
+
+def read_last_year(page: str) -> LastYear:
+    bounds: re.Match[str] | None = re.search(r'data-from="([\d-]+) [^"]*"\s+data-to="([\d-]+) ', page)
+    if bounds is None:
+        raise UnreadableContributionsError("the page has no dates for the last year")
+    first_day, last_day = (date.fromisoformat(day) for day in bounds.groups())
+    return LastYear(first_day=first_day, last_day=last_day, total=read_total(page, "the last year"))
+
+
+def read_calendar_year(page: str, year: int) -> dict[date, int]:
+    contributions: dict[date, int] = read_days(page)
+    days_in_year: int = 366 if calendar.isleap(year) else 365
+    calendar_days: set[date] = {date(year, 1, 1) + timedelta(days=offset) for offset in range(days_in_year)}
+    if set(contributions) != calendar_days:
+        raise UnreadableContributionsError(f"{len(calendar_days & set(contributions))} of the {days_in_year} days of {year} read")
+    total: int = read_total(page, f"{year}")
     if sum(contributions.values()) != total:
-        raise UnreadableContributionsError(f"the days add up to {sum(contributions.values())}, the page says {total}")
-    return dict(sorted(contributions.items()))
+        raise UnreadableContributionsError(f"the days of {year} add up to {sum(contributions.values())}, the page says {total}")
+    return contributions
+
+
+def download_contributions() -> dict[date, int]:
+    last_year: LastYear = read_last_year(download_page(CONTRIBUTIONS_URL))
+    contributions: dict[date, int] = {}
+    for year in last_year.years:
+        contributions |= read_calendar_year(download_page(f"{CONTRIBUTIONS_URL}?to={year}-12-31"), year)
+    return last_year.select(contributions)
 
 
 @dataclass(frozen=True, slots=True)
@@ -344,6 +390,10 @@ class Activity:
     @property
     def last_day(self) -> date:
         return max(self.contributions)
+
+    @property
+    def weeks(self) -> int:
+        return math.ceil(len(self.contributions) / 7)
 
     @property
     def active_days(self) -> int:
@@ -717,8 +767,7 @@ def scan_animation(scan: Scan, highlights: list[Highlight]) -> str:
 
 def draw_city(layout: Layout, top: float, activity: Activity, scan: Scan, theme: Theme) -> Drawing:
     scale: float = layout.city_scale
-    weeks: int = math.ceil(len(activity.buildings) / 7)
-    buildings: str = "".join(draw_week(week, activity, scan, theme) for week in range(weeks))
+    buildings: str = "".join(draw_week(week, activity, scan, theme) for week in range(activity.weeks))
     city_top: float = top + layout.city_drop
     ground: float = city_top + 300 * scale
     right: float = layout.facts_x + layout.facts_width
@@ -829,7 +878,7 @@ def draw_owl(layout: Layout) -> str:
 
 
 def draw_card(layout: Layout, activity: Activity, theme: Theme) -> str:
-    scan: Scan = Scan(activity.highlights[0].summit.week)
+    scan: Scan = Scan(activity.highlights[0].summit.week, activity.weeks)
     facts: Drawing = draw_facts(layout, activity, theme)
     city: Drawing = draw_city(layout, facts.bottom, activity, scan, theme)
     return (
@@ -840,7 +889,7 @@ def draw_card(layout: Layout, activity: Activity, theme: Theme) -> str:
 
 
 def main() -> None:
-    activity: Activity = Activity(parse_contributions(download_contributions_page()))
+    activity: Activity = Activity(download_contributions())
     cards: dict[str, str] = {
         f"card{layout.suffix}-{theme.name}.svg": draw_card(layout, activity, theme) for layout in LAYOUTS for theme in THEMES
     }
